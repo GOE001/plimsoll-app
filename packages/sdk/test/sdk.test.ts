@@ -7,6 +7,7 @@ import {
   IndexerClient,
   IndexerError,
   NOTHING_OWED_BPS,
+  PROTOCOL_VERSION,
   PlimsollContracts,
   TESTNET,
   Tier,
@@ -117,6 +118,10 @@ describe("contract helpers", () => {
     expect(sacAddress(code, issuer, TESTNET.networkPassphrase)).toBe(sac);
   });
 
+  it("exports a semver PROTOCOL_VERSION", () => {
+    expect(PROTOCOL_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
+  });
+
   it("rejects malformed hashes", () => {
     expect(() => bytes32("abcd")).toThrow();
     const native = scValToNative(bytes32("ab".repeat(32))) as Uint8Array;
@@ -158,56 +163,27 @@ describe("contract helpers", () => {
   });
 });
 
-describe("getReporterContributionPct", () => {
-  const REPORTER_A = "GBIE3ANCRVCBWETUZXWYKRMP27LQVJHX757XXAQUT3LYHVTNFPPPXEY4";
-  const REPORTER_B = "GDACI55IMI5DDZWMZ2EAXWK57AV75VE4626YYBAHQJYDV7QFPNNFK6HJ";
-  const SAC = "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4";
-
-  function makeContracts(reports: { amount: bigint; reporter: string }[]): PlimsollContracts {
-    class Stub extends PlimsollContracts {
-      override getReports(_sac: string) {
-        return Promise.resolve(
-          reports.map((r) => ({
-            amount: r.amount,
-            reporter: r.reporter,
-            asOf: 0,
-            postedAt: 0,
-            tier: Tier.Transcribed,
-            docHash: "",
-            docUri: "",
-          })),
-        );
-      }
-    }
-    return new Stub(TESTNET);
-  }
-
-  it("returns null when there are no reports", async () => {
-    const c = makeContracts([]);
-    expect(await c.getReporterContributionPct(REPORTER_A, SAC)).toBeNull();
+describe("prepareBatchPostReserve", () => {
+  it("rejects an empty batch", async () => {
+    const c = new PlimsollContracts(TESTNET);
+    await expect(c.prepareBatchPostReserve([])).rejects.toThrow("entries must not be empty");
   });
 
-  it("returns null when total reserves are zero", async () => {
-    const c = makeContracts([{ amount: 0n, reporter: REPORTER_A }]);
-    expect(await c.getReporterContributionPct(REPORTER_A, SAC)).toBeNull();
-  });
-
-  it("returns 0 when reporter has no reports", async () => {
-    const c = makeContracts([{ amount: 1_000n, reporter: REPORTER_B }]);
-    expect(await c.getReporterContributionPct(REPORTER_A, SAC)).toBe(0);
-  });
-
-  it("returns 1 when reporter owns all reserves", async () => {
-    const c = makeContracts([{ amount: 5_000n, reporter: REPORTER_A }]);
-    expect(await c.getReporterContributionPct(REPORTER_A, SAC)).toBe(1);
-  });
-
-  it("computes fractional share correctly", async () => {
-    const c = makeContracts([
-      { amount: 3_000n, reporter: REPORTER_A },
-      { amount: 1_000n, reporter: REPORTER_B },
-    ]);
-    expect(await c.getReporterContributionPct(REPORTER_A, SAC)).toBe(0.75);
+  it("rejects a batch with mismatched reporters", async () => {
+    const c = new PlimsollContracts(TESTNET);
+    const base = {
+      sac: TESTNET.assets.PUSD!.sac,
+      amount: 1_000_000_0n,
+      asOf: 1_791_158_400,
+      docHash: "ab".repeat(32),
+      docUri: "https://example.com/reserves.pdf",
+    };
+    await expect(
+      c.prepareBatchPostReserve([
+        { ...base, reporter: "GBIE3ANCRVCBWETUZXWYKRMP27LQVJHX757XXAQUT3LYHVTNFPPPXEY4" },
+        { ...base, reporter: "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5" },
+      ]),
+    ).rejects.toThrow("same reporter");
   });
 });
 

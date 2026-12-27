@@ -1,19 +1,35 @@
 "use client";
 
-import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ago, shortAddress, Tier, tierLabel } from "@plimsoll/sdk";
-import { Skeleton, Stat, nowSecs } from "@/components/ui";
-import { config, explorer } from "@/lib/config";
+import { CopyButton, Skeleton, Stat, nowSecs } from "@/components/ui";
+import { explorer } from "@/lib/config";
 import { indexer, loadReporterNames } from "@/lib/data";
 import { loadReporterReports } from "@/lib/reporter-data";
 import { ChartBar, ChartPie } from "@/components/charts";
 
 export default function ReporterAnalyticsClient({ address }: { address: string }) {
-  const [reporter, setReporter] = useState<{ address: string; name?: string; role: string } | null>(null);
+  const [reporter, setReporter] = useState<{ address: string; name?: string; role: string } | null>(
+    null,
+  );
   const [reports, setReports] = useState<
-    { sac: string; code: string; issuer: string; report: { tier: Tier; amount: bigint; asOf: number; postedAt: number; reporter: string; docHash: string; docUri: string; txHash?: string; origin: string } }[]
+    {
+      sac: string;
+      code: string;
+      issuer: string;
+      report: {
+        tier: Tier;
+        amount: bigint;
+        asOf: number;
+        postedAt: number;
+        reporter: string;
+        docHash: string;
+        docUri: string;
+        txHash?: string;
+        origin: string;
+      };
+    }[]
   >([]);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(nowSecs());
@@ -59,10 +75,23 @@ export default function ReporterAnalyticsClient({ address }: { address: string }
   const daysSorted = Object.entries(reportsPerDay).sort(([a], [b]) => a.localeCompare(b));
   const barData = daysSorted.map(([date, count]) => ({ label: date, value: count }));
 
+  // Series variables follow the chart palette chosen in Settings.
   const pieData = [
-    { tier: Tier.AuditorSigned, count: tierCounts[Tier.AuditorSigned] || 0, color: "var(--ok)" },
-    { tier: Tier.IssuerSigned, count: tierCounts[Tier.IssuerSigned] || 0, color: "var(--sea)" },
-    { tier: Tier.Transcribed, count: tierCounts[Tier.Transcribed] || 0, color: "var(--mark)" },
+    {
+      tier: Tier.AuditorSigned,
+      count: tierCounts[Tier.AuditorSigned] || 0,
+      color: "var(--series-1)",
+    },
+    {
+      tier: Tier.IssuerSigned,
+      count: tierCounts[Tier.IssuerSigned] || 0,
+      color: "var(--series-2)",
+    },
+    {
+      tier: Tier.Transcribed,
+      count: tierCounts[Tier.Transcribed] || 0,
+      color: "var(--series-3)",
+    },
   ].filter((d) => d.count > 0);
 
   return (
@@ -77,7 +106,8 @@ export default function ReporterAnalyticsClient({ address }: { address: string }
           <p className="sub">
             <Link href={explorer.account(address)} target="_blank" rel="noreferrer">
               View on explorer
-            </Link>
+            </Link>{" "}
+            <CopyButton value={address} label="reporter address" variant="icon" />
           </p>
         </div>
         <div className="row">
@@ -90,9 +120,8 @@ export default function ReporterAnalyticsClient({ address }: { address: string }
       {noIndexer ? (
         <div className="notice notice-info mt">
           <p>
-            Reporter analytics needs the Plimsoll indexer. Set{" "}
-            <code>NEXT_PUBLIC_INDEXER_URL</code> to an indexer&apos;s base URL and rebuild the
-            site to see charts here.
+            Reporter analytics needs the Plimsoll indexer. Set <code>NEXT_PUBLIC_INDEXER_URL</code>{" "}
+            to an indexer&apos;s base URL and rebuild the site to see charts here.
           </p>
         </div>
       ) : error ? (
@@ -109,17 +138,12 @@ export default function ReporterAnalyticsClient({ address }: { address: string }
           ))}
         </div>
       ) : reports.length === 0 ? (
-        <p className="notice notice-info mt">
-          This reporter has not posted any reports yet.
-        </p>
+        <p className="notice notice-info mt">This reporter has not posted any reports yet.</p>
       ) : (
         <>
           <div className="stats mt">
             <Stat label="Total reports" value={reports.length} />
-            <Stat
-              label="Assets covered"
-              value={new Set(reports.map((r) => r.sac)).size}
-            />
+            <Stat label="Assets covered" value={new Set(reports.map((r) => r.sac)).size} />
             <Stat
               label="Latest report"
               value={reports[0] ? ago(now - reports[0].report.postedAt) : "—"}
@@ -129,7 +153,8 @@ export default function ReporterAnalyticsClient({ address }: { address: string }
           <section className="card mt" aria-labelledby="reports-per-day">
             <h2 id="reports-per-day">Reports per day</h2>
             <p className="sub">
-              Number of reserve reports posted by this reporter, grouped by the report&apos;s as-of date.
+              Number of reserve reports posted by this reporter, grouped by the report&apos;s as-of
+              date.
             </p>
             {barData.length > 0 ? (
               <ChartBar data={barData} height={280} />
@@ -178,7 +203,9 @@ export default function ReporterAnalyticsClient({ address }: { address: string }
                         <a href={`/asset/?sac=${r.sac}`}>{r.code}</a>
                         <div className="sub mono">{shortAddress(r.issuer, 6)}</div>
                       </td>
-                      <td><span className="pill pill-tier">{tierLabel(r.report.tier)}</span></td>
+                      <td>
+                        <span className="pill pill-tier">{tierLabel(r.report.tier)}</span>
+                      </td>
                       <td className="num">{r.report.amount.toString()}</td>
                       <td className="num">
                         <time dateTime={new Date(r.report.asOf * 1000).toISOString()}>

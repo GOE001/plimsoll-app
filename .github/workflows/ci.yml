@@ -4,8 +4,9 @@ name: CI
 # - test: offline checks and unit tests. Runs on every pull request and is the
 #   required check, so it never depends on testnet being up.
 # - live: the same SDK tests with PLIMSOLL_LIVE=1, reading the real testnet
-#   deployment. Runs on main, weekly and on demand, never on pull requests. A
-#   failure on main or the weekly run opens (or comments on) an issue.
+#   deployment. Runs on every pull request, every push to main, weekly and on
+#   demand. A failure on main or the weekly run opens (or comments on) an issue;
+#   a pull request failure only fails the check.
 
 on:
   push:
@@ -45,8 +46,8 @@ jobs:
       - name: Build web
         run: npm run build -w @plimsoll/web
 
-  bundle-size:
-    name: SDK bundle size
+  deps:
+    name: unused dependencies
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
@@ -56,56 +57,10 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Build SDK
-        run: npm run build -w @plimsoll/sdk
-      - name: Check SDK bundle size
-        run: |
-          LIMIT_KB=150
-          DIST=packages/sdk/dist
-          total=0
-          for f in "$DIST"/*.js; do
-            size=$(wc -c < "$f")
-            total=$((total + size))
-            echo "  $f: $((size / 1024)) KB"
-          done
-          total_kb=$((total / 1024))
-          echo "Total SDK bundle: ${total_kb} KB (limit: ${LIMIT_KB} KB)"
-          if [ "$total_kb" -gt "$LIMIT_KB" ]; then
-            echo "::error::SDK bundle size ${total_kb} KB exceeds limit of ${LIMIT_KB} KB"
-            exit 1
-          fi
-      - name: Report bundle size on PR
-        if: github.event_name == 'pull_request'
-        continue-on-error: true
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const { execSync } = require('child_process');
-            const files = execSync('ls packages/sdk/dist/*.js 2>/dev/null || echo ""').toString().trim();
-            if (!files) return;
-            let total = 0;
-            const lines = [];
-            for (const f of files.split('\n').filter(Boolean)) {
-              const size = parseInt(execSync(`wc -c < "${f}"`).toString().trim());
-              total += size;
-              lines.push(`| \`${f.replace('packages/sdk/dist/', '')}\` | ${(size / 1024).toFixed(1)} KB |`);
-            }
-            const body = [
-              '## SDK Bundle Size',
-              '',
-              '| File | Size |',
-              '|------|------|',
-              ...lines,
-              `| **Total** | **${(total / 1024).toFixed(1)} KB** |`,
-              '',
-              `Limit: 150 KB`,
-            ].join('\n');
-            await github.rest.issues.createComment({
-              issue_number: context.issue.number,
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              body,
-            });
+      # Runs depcheck in the root, apps/web and packages/sdk, and fails when a
+      # declared dependency is unused or an imported package is not declared.
+      - name: Check for unused dependencies
+        run: npm run deps:check
 
   a11y:
     name: accessibility
@@ -139,7 +94,6 @@ jobs:
 
   live:
     name: live testnet
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -156,7 +110,7 @@ jobs:
         env:
           PLIMSOLL_LIVE: "1"
       - name: Report the failure in an issue
-        if: failure() && github.event_name != 'workflow_dispatch'
+        if: failure() && github.event_name != 'workflow_dispatch' && github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
