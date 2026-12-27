@@ -130,6 +130,7 @@ function ReporterProfile({ address }: { address: string }) {
           View on Stellar Expert
         </a>
       </p>
+      <AnchorDisplay name={entry?.name} />
       {entry === null && !noIndexer ? (
         <p className="notice notice-info mt">
           This address is not an active entry in the reporter registry on {config.networkName}. It
