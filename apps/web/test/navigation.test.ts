@@ -29,6 +29,7 @@ const EXCLUDED: Record<string, string> = {
   "/admin/": "operator-only diagnostics page, opened directly by maintainers",
   "/badge/": "embed endpoint loaded by the badge snippet generated on the asset page",
   "/widget/": "embed endpoint loaded in third-party pages, without site chrome",
+  "/admin/": "read-only contract admin view, not part of public site navigation",
 };
 
 /** Every route the static export serves, from `app/**\/page.tsx`. */

@@ -5,6 +5,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { IndexerError } from "@plimsoll/sdk";
 import type { IndexerWebhook } from "@plimsoll/sdk";
 import { indexer, loadAssets, type AssetView } from "@/lib/data";
+import { PreferencesSync } from "@/components/PreferencesSync";
 import { RefreshControls } from "@/components/RefreshControls";
 import { CsvExportButton } from "@/components/CsvExportButton";
 import { CHART_PALETTE_OPTIONS, type ChartPalette } from "@/lib/chart-palette";
@@ -374,6 +375,8 @@ export default function SettingsPage() {
           </label>
         ))}
       </fieldset>
+
+      <PreferencesSync />
 
       <p className="sub" style={{ marginTop: 24 }}>
         <Link href="/">Back to assets</Link>

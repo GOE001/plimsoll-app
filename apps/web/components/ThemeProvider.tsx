@@ -7,6 +7,7 @@ import React, {
   useEffect,
   useSyncExternalStore,
 } from "react";
+import { PREFERENCES_CHANGE_EVENT, touchPreferences } from "@/lib/preference-events";
 import {
   type ResolvedTheme,
   type Theme,
@@ -46,7 +47,11 @@ function subscribe(callback: () => void) {
       notify();
     }
   };
+  const onPreferences = () => {
+    notify();
+  };
   window.addEventListener("storage", onStorage);
+  window.addEventListener(PREFERENCES_CHANGE_EVENT, onPreferences);
 
   const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
   const onMedia = () => {
@@ -63,6 +68,7 @@ function subscribe(callback: () => void) {
   return () => {
     listeners.delete(callback);
     window.removeEventListener("storage", onStorage);
+    window.removeEventListener(PREFERENCES_CHANGE_EVENT, onPreferences);
     if (mediaQuery.removeEventListener) {
       mediaQuery.removeEventListener("change", onMedia);
     } else {
@@ -101,6 +107,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   const setTheme = useCallback((nextTheme: Theme) => {
     setStoredTheme(nextTheme);
+    touchPreferences();
     const nextResolved = resolveTheme(nextTheme);
     applyTheme(nextResolved);
     notify();

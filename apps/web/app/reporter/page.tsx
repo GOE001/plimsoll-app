@@ -9,7 +9,8 @@ import { CopyButton, Skeleton, TierPill, nowSecs, ratioText } from "@/components
 import { EXTERNAL_REL, config, explorer } from "@/lib/config";
 import { indexer, loadReporterAssets, loadReporters, type ReporterAssets } from "@/lib/data";
 import { isReporterRole } from "@/lib/reporters";
-import { paginate, reporterFromSearch } from "@/lib/reporter-profile";
+import { paginate, reporterAnalyticsHref, reporterFromSearch } from "@/lib/reporter-profile";
+import { AnchorDisplay } from "@/components/AnchorDisplay";
 import { DecayChart, type DecayPoint } from "@/components/DecayChart";
 import { logger } from "@/lib/logger";
 
@@ -40,7 +41,7 @@ function ReporterDetail() {
         {address ? (
           <>
             {" · "}
-            <Link href={`/reporters/${encodeURIComponent(address)}/analytics/`}>Analytics</Link>
+            <Link href={reporterAnalyticsHref(address)}>Analytics</Link>
             {" · "}
             <Link href={`/reporter/audit/?address=${encodeURIComponent(address)}`}>
               Audit report
@@ -122,6 +123,9 @@ function ReporterProfile({ address }: { address: string }) {
         <CopyButton value={address} label="reporter address" />
       </div>
       <p className="row mt" style={{ flexWrap: "wrap" }}>
+        <Link className="button secondary" href={reporterAnalyticsHref(address)}>
+          Analytics
+        </Link>
         <a
           className="button secondary"
           href={explorer.account(address)}
