@@ -37,9 +37,10 @@ function timeLeft(unlockAt: number, nowSecs: number): string {
 export default function AdminPage() {
   const [info, setInfo] = useState<AdminInfo | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
-  const nowSecs = Math.floor(Date.now() / 1000);
+  const [nowSecs, setNowSecs] = useState(0);
 
   useEffect(() => {
+    setNowSecs(Math.floor(Date.now() / 1000));
     Promise.all([contracts.registryAdmin(), contracts.ledgerAdmin()])
       .then(([registryAdmin, ledgerAdmin]) => {
         setInfo({
@@ -62,9 +63,8 @@ export default function AdminPage() {
       </p>
       <h1>Emergency admin actions</h1>
       <p className="sub mt" style={{ maxWidth: 680 }}>
-        Read-only view of the contracts&apos; admin configuration and pending time-locked actions
-        on {config.networkName}. Admin writes require the admin key; nothing here submits
-        transactions.
+        Read-only view of the contracts&apos; admin configuration and pending time-locked actions on{" "}
+        {config.networkName}. Admin writes require the admin key; nothing here submits transactions.
       </p>
 
       {error ? (
@@ -141,10 +141,7 @@ export default function AdminPage() {
                   </thead>
                   <tbody>
                     {info.pendingActions.map((action) => (
-                      <tr
-                        key={action.id}
-                        style={{ borderTop: "1px solid var(--color-border)" }}
-                      >
+                      <tr key={action.id} style={{ borderTop: "1px solid var(--color-border)" }}>
                         <td style={{ padding: "8px 12px 8px 0", verticalAlign: "top" }}>
                           {action.kind}
                         </td>

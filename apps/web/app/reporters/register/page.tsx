@@ -4,7 +4,7 @@ import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 import { StrKey } from "@stellar/stellar-sdk";
 import { Role } from "@plimsoll/sdk";
-import { config, explorer } from "@/lib/config";
+import { explorer } from "@/lib/config";
 import { contracts } from "@/lib/data";
 import {
   REPORTER_CONFIRMATION_WINDOW_SECONDS,
@@ -139,18 +139,28 @@ export default function ReporterRegistrationPage() {
       </p>
 
       <ol className="steps mt" aria-label="Reporter activation progress">
-        <li className={step === 1 ? "step-active" : undefined} aria-current={step === 1 ? "step" : undefined}>
+        <li
+          className={step === 1 ? "step-active" : undefined}
+          aria-current={step === 1 ? "step" : undefined}
+        >
           <strong>Register</strong>
           <div className="sub">Set the address, role and name.</div>
         </li>
-        <li className={step === 2 ? "step-active" : undefined} aria-current={step === 2 ? "step" : undefined}>
+        <li
+          className={step === 2 ? "step-active" : undefined}
+          aria-current={step === 2 ? "step" : undefined}
+        >
           <strong>Confirm</strong>
           <div className="sub">The reporter verifies the activation.</div>
         </li>
       </ol>
 
       {step === 1 ? (
-        <form className="stack card mt" onSubmit={(event) => void registerReporter(event)} noValidate>
+        <form
+          className="stack card mt"
+          onSubmit={(event) => void registerReporter(event)}
+          noValidate
+        >
           <label htmlFor="reporter-address">
             Reporter wallet address
             <input
@@ -232,8 +242,7 @@ export default function ReporterRegistrationPage() {
 
           {status.kind === "confirmed" ? (
             <p className="notice notice-ok" role="status">
-              Reporter activation confirmed.{" "}
-              <Link href="/reporters/">View the registry</Link>
+              Reporter activation confirmed. <Link href="/reporters/">View the registry</Link>
             </p>
           ) : null}
 
@@ -248,7 +257,11 @@ export default function ReporterRegistrationPage() {
           ) : null}
 
           {status.kind !== "confirmed" && status.kind !== "expired" ? (
-            <button type="button" onClick={() => void confirmActivation()} disabled={status.kind === "busy"}>
+            <button
+              type="button"
+              onClick={() => void confirmActivation()}
+              disabled={status.kind === "busy"}
+            >
               Connect reporter wallet and confirm
             </button>
           ) : null}

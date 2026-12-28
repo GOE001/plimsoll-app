@@ -29,12 +29,7 @@ export function AnchorDisplay({ name }: { name: string | undefined }) {
       >
         ✓ Anchor verified on-chain
       </span>
-      <a
-        href={tomlUrl}
-        target="_blank"
-        rel={EXTERNAL_REL}
-        style={{ fontSize: "0.875rem" }}
-      >
+      <a href={tomlUrl} target="_blank" rel={EXTERNAL_REL} style={{ fontSize: "0.875rem" }}>
         {name} stellar.toml
       </a>
     </p>

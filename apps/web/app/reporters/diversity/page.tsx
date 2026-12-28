@@ -96,9 +96,7 @@ export default function DiversityLeaderboardPage() {
                   #
                 </th>
                 <th style={{ textAlign: "left", padding: "6px 12px 6px 0" }}>Asset</th>
-                <th
-                  style={{ textAlign: "right", padding: "6px 0 6px 12px", whiteSpace: "nowrap" }}
-                >
+                <th style={{ textAlign: "right", padding: "6px 0 6px 12px", whiteSpace: "nowrap" }}>
                   Unique reporters
                 </th>
                 <th style={{ textAlign: "left", padding: "6px 12px" }}>Reporters</th>
@@ -107,10 +105,7 @@ export default function DiversityLeaderboardPage() {
             <tbody>
               {rows.map((row, i) => (
                 <tr key={row.sac} style={{ borderTop: "1px solid var(--color-border)" }}>
-                  <td
-                    className="sub"
-                    style={{ padding: "8px 12px 8px 0", verticalAlign: "top" }}
-                  >
+                  <td className="sub" style={{ padding: "8px 12px 8px 0", verticalAlign: "top" }}>
                     {i + 1}
                   </td>
                   <td style={{ padding: "8px 12px 8px 0", verticalAlign: "top" }}>
@@ -134,14 +129,18 @@ export default function DiversityLeaderboardPage() {
                   </td>
                   <td style={{ padding: "8px 12px", verticalAlign: "top" }}>
                     <ul
-                      style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexWrap: "wrap", gap: 4 }}
+                      style={{
+                        listStyle: "none",
+                        margin: 0,
+                        padding: 0,
+                        display: "flex",
+                        flexWrap: "wrap",
+                        gap: 4,
+                      }}
                     >
                       {row.reporters.map((addr) => (
                         <li key={addr}>
-                          <Link
-                            href={reporterHref(addr)}
-                            style={{ fontSize: "0.8125rem" }}
-                          >
+                          <Link href={reporterHref(addr)} style={{ fontSize: "0.8125rem" }}>
                             {reporterNames.get(addr) ?? shortAddress(addr, 6)}
                           </Link>
                         </li>
