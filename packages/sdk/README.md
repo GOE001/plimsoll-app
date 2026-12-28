@@ -88,7 +88,12 @@ console.log(ok ? "accept" : "refuse");
 `reporterRegistryId`). A failed simulation throws `ContractCallError`.
 To estimate resource fees before signing, use `estimateFee(operation)` or
 `plimsoll.estimateFee(operation)`, which returns the fee in stroops or `0` on
-simulation failure.
+simulation failure. Successful estimates are cached per operation and network
+for 60 seconds, and concurrent identical calls share one simulation. Each
+`PlimsollContracts` client has a `feeCache` (`GasEstimateCache`) with `get`,
+`set`, `delete` and `clear`; `clearFeeEstimateCache()` empties the shared cache
+used by the top-level function, and `{ cache: false }` as the fourth argument
+disables caching for one call.
 
 To preview a ratio without a contract call, `computeCoverageBps(reserves, supply)`
 returns it in basis points as a `bigint`, rounded down, and `0n` when the supply

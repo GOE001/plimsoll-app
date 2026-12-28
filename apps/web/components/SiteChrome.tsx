@@ -8,32 +8,13 @@ import { assetFromSearch } from "@/lib/asset-query";
 import { config, explorer } from "@/lib/config";
 import { loadIndexerStatus, type IndexerStatus } from "@/lib/data";
 import { handleGlobalShortcut } from "@/lib/keyboard-shortcuts";
-import { RPC_POLL_MS, loadRpcStatus, rpcStatusLabel, type RpcStatus } from "@/lib/rpc-status";
-import { useHeaderSummary } from "./HeaderSummary";
+import { DOCS_URL, NAV_ITEMS, isCurrentPath } from "@/lib/nav";
+import { toggleTheme } from "@/lib/theme";
 import { SearchPalette } from "./SearchPalette";
 import { ShortcutDialog } from "./ShortcutDialog";
 import { ThemeToggle } from "./ThemeToggle";
 import { useTheme } from "./ThemeProvider";
 import { PlimsollMark } from "./ui";
-
-const NAV = [
-  { href: "/", label: "Assets" },
-  { href: "/reporters/", label: "Reporters" },
-  { href: "/reporters/register/", label: "Register reporter" },
-  { href: "/mainnet/", label: "Mainnet watch" },
-  { href: "/analytics/", label: "Analytics" },
-  { href: "/group/", label: "Groups" },
-  { href: "/governance/", label: "Governance" },
-  { href: "/timeline/", label: "Timeline" },
-  { href: "/report/", label: "Post a report" },
-  { href: "/list/", label: "List an asset" },
-  { href: "/stake/", label: "Reporter stake" },
-  { href: "/integrate/", label: "Integrate" },
-  { href: "/about/", label: "How it works" },
-  { href: "/settings/", label: "Alert settings" },
-];
-
-const DOCS_URL = "https://plimsoll-protocol.gitbook.io/plimsoll-protocol-docs/";
 
 export function Header() {
   const path = usePathname();
@@ -206,15 +187,11 @@ export function Header() {
           data-open={open ? "true" : "false"}
           aria-label="Main"
         >
-          {NAV.map((item) => (
+          {NAV_ITEMS.map((item) => (
             <Link
               key={item.href}
               href={item.href}
-              aria-current={
-                path === item.href || (item.href !== "/" && path?.startsWith(item.href))
-                  ? "page"
-                  : undefined
-              }
+              aria-current={isCurrentPath(item.href, path) ? "page" : undefined}
             >
               {item.label}
             </Link>
