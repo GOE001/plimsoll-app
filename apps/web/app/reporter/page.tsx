@@ -4,8 +4,14 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { NOTHING_OWED_BPS, ago, shortAddress, type IndexerReporter } from "@plimsoll/sdk";
-import { AnchorDisplay } from "@/components/AnchorDisplay";
-import { CopyButton, Skeleton, TierPill, nowSecs, ratioText } from "@/components/ui";
+import {
+  CopyButton,
+  ReporterVerificationBadge,
+  Skeleton,
+  TierPill,
+  nowSecs,
+  ratioText,
+} from "@/components/ui";
 import { EXTERNAL_REL, config, explorer } from "@/lib/config";
 import { indexer, loadReporterAssets, loadReporters, type ReporterAssets } from "@/lib/data";
 import { isReporterRole } from "@/lib/reporters";
@@ -116,7 +122,8 @@ function ReporterProfile({ address }: { address: string }) {
           <Skeleton height={32} width="40%" />
         ) : (
           entry?.name || shortAddress(address, 8)
-        )}
+        )}{" "}
+        <ReporterVerificationBadge role={role} />
       </h1>
       <div className="sub" style={{ overflowWrap: "anywhere" }}>
         <span className="mono">{address}</span>{" "}

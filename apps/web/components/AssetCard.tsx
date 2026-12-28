@@ -2,7 +2,7 @@ import Link from "next/link";
 import { ago, formatUnits, shortAddress } from "@plimsoll/sdk";
 import type { AssetView } from "@/lib/data";
 import { Gauge, StatusDot, StatusPill, TierPill, ratioText, statusOf } from "./ui";
-import { ContextMenu } from "./ContextMenu";
+import { CoverageSparkline, type SparklinePoint } from "./CoverageSparkline";
 import { QuickActionsMenu } from "./QuickActionsMenu";
 
 export interface AssetSelection {
@@ -16,41 +16,49 @@ export function AssetCard({
   asset,
   now,
   selection,
+  sparkline,
 }: {
   asset: AssetView;
   now: number;
   selection?: AssetSelection;
+  /** Recent coverage points shown as a compact trend line. */
+  sparkline?: readonly SparklinePoint[];
 }) {
   const c = asset.coverage;
   const status = statusOf(c?.bps, c?.reportAsOf, c?.supplyPostedAt, now);
 
   const card = (
-    <ContextMenu
-      ariaLabel={`Actions for ${asset.code}`}
-      items={[
-        {
-          label: "View asset",
-          onClick: () => {
-            window.location.assign(`/asset/?sac=${encodeURIComponent(asset.sac)}`);
-          },
-        },
-        {
-          label: "Copy contract id",
-          onClick: () => {
-            void navigator.clipboard?.writeText(asset.sac);
-          },
-        },
-        {
-          label: "Open on explorer",
-          onClick: () => {
-            window.open(`/asset/?sac=${encodeURIComponent(asset.sac)}`, "_blank");
-          },
-        },
-      ]}
-    >
-      <div className="card asset-card">
-        <Link href={`/asset/?sac=${asset.sac}`} className="asset-card-link">
-          <div className="asset-head">
+    <div className="card asset-card">
+      <Link href={`/asset/?sac=${asset.sac}`} className="asset-card-link">
+        <div className="asset-head">
+          <div>
+            <div className="asset-code">{asset.code}</div>
+            <div className="sub mono">
+              {asset.toml?.home_domain ?? shortAddress(asset.issuer, 6)}
+            </div>
+          </div>
+          <div>
+            <div className="ratio">{ratioText(c?.bps)}</div>
+            <div className="sub">of circulating supply backed</div>
+          </div>
+          {sparkline && sparkline.length > 1 ? (
+            <div className="asset-card-trend">
+              <CoverageSparkline
+                points={sparkline}
+                width={96}
+                height={26}
+                label={`${asset.code} coverage trend`}
+              />
+            </div>
+          ) : null}
+          <Gauge bps={c?.bps} status={status} />
+          <div className="spread sub">
+            <span>
+              Supply {asset.supply ? formatUnits(asset.supply.amount, 7, 0) : "not posted"}
+            </span>
+            <span>{c ? `Report ${ago(now - c.reportAsOf)}` : "No reserve report"}</span>
+          </div>
+          {c ? (
             <div>
               <div className="asset-code">{asset.code}</div>
               <div className="sub mono">

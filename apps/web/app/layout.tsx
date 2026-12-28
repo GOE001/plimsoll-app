@@ -7,6 +7,7 @@ import { serializeJsonLd, siteJsonLd } from "@/lib/jsonld";
 import { MAINNET_HORIZON } from "@/lib/mainnet";
 import { siteMetadata } from "@/lib/metadata";
 import { THEME_SCRIPT } from "@/lib/theme";
+import { inter } from "./fonts";
 import "./globals.css";
 
 export const metadata: Metadata = siteMetadata();
@@ -35,7 +36,7 @@ const csp =
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang="en" className={inter.variable} suppressHydrationWarning>
       <head>
         <script
           id="site-jsonld"

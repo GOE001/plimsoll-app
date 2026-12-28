@@ -82,19 +82,16 @@ export function isReporterRole(value: string): value is ReporterRole {
 }
 
 /**
- * Whether a reporter entry represents an address the registry admin has banned
- * or revoked. An indexer may spell this several ways, so accept the common
- * ones rather than guess at a single field name.
+ * True for a registered auditor. Auditors are the only reporters that can sign
+ * Auditor-signed reserve reports, so their directory and report rows carry a
+ * verification badge.
  */
-export function isBannedReporter(reporter: IndexerReporter | null | undefined): boolean {
-  if (!reporter) return false;
-  if (reporter.banned === true || reporter.revoked === true) return true;
-  if (reporter.status === "banned" || reporter.status === "revoked") return true;
-  if (typeof reporter.banned_at === "string" && reporter.banned_at.length > 0) return true;
-  if (typeof reporter.revoked_at === "string" && reporter.revoked_at.length > 0) return true;
-  if (typeof reporter.deleted_at === "string" && reporter.deleted_at.length > 0) return true;
-  return false;
+export function isAuditedReporter(role: ReporterRole | string | null | undefined): boolean {
+  return role === "auditor";
 }
+
+/** Alias for {@link isAuditedReporter}. */
+export const isVerifiedReporter = isAuditedReporter;
 
 /**
  * Split the registry into one group per role, in a fixed order so the page
