@@ -8,6 +8,9 @@
   "main": "./dist/index.js",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
+  "bin": {
+    "plimsoll": "./dist/cli.js"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -33,10 +36,11 @@
     "provenance": true
   },
   "scripts": {
-    "build": "tsup src/index.ts --format esm --dts --clean",
+    "build": "tsup src/index.ts --format esm --dts --clean && tsup src/cli.ts --format esm",
     "codegen": "node scripts/codegen-abi.mjs",
     "codegen:check": "node scripts/codegen-abi.mjs --check",
     "test": "vitest run",
+    "test:integration": "vitest run test/integration",
     "typecheck": "tsc --noEmit && tsc --noEmit -p examples",
     "size": "size-limit"
   },

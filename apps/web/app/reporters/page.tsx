@@ -35,8 +35,6 @@ export default function ReportersPage() {
   const [now, setNow] = useState(nowSecs());
   const [sort, setSort] = useState<Sort>({ key: "name", direction: "asc" });
   const [filter, setFilter] = useState<ReporterFilter>(DEFAULT_REPORTER_FILTER);
-  // Closed for the first paint, then the stored choice (or the viewport
-  // default) is applied in an effect so the server and client markup match.
   const [panelOpen, setPanelOpen] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);
 
@@ -92,6 +90,7 @@ export default function ReportersPage() {
   const setPanel = (open: boolean) => {
     setPanelOpen(open);
     writeFilterPanelOpen(typeof window === "undefined" ? null : window.localStorage, open);
+    touchPreferences();
   };
 
   const filtered = reporters ? filterReporters(reporters, filter) : [];
@@ -107,90 +106,14 @@ export default function ReportersPage() {
           <div className="eyebrow">Reporter registry</div>
           <h1 style={{ margin: 0 }}>Reporters</h1>
         </div>
-        <RefreshControls
-          interval={intervalValue}
-          onChange={setIntervalValue}
-          onRefresh={refresh}
-        />
+        <RefreshControls interval={intervalValue} onChange={setIntervalValue} onRefresh={refresh} />
       </div>
       <p className="sub" style={{ maxWidth: 680 }}>
         Reserve figures carry the weight of whoever signed them. These are the auditors,
         transcribers and supply posters registered on {config.networkName}, their stake, report and
-        dispute history, and when each was last updated.
+        dispute history, and when each was last updated.{" "}
+        <Link href="/reporters/diversity/">Diversity leaderboard →</Link>
       </p>
-
-      {!noIndexer ? (
-        <section className="card filter-panel mt" aria-labelledby="reporter-filters-heading">
-          <div className="filter-panel-head">
-            <h2 id="reporter-filters-heading" className="sr-only">
-              Filter reporters
-            </h2>
-            <button
-              ref={filterToggle}
-              type="button"
-              className="filter-toggle"
-              aria-expanded={filtersOpen}
-              aria-controls="reporter-filters"
-              onClick={toggleFilters}
-            >
-              <span className="filter-chevron" aria-hidden="true">
-                {filtersOpen ? "▾" : "▸"}
-              </span>
-              Filters
-              {!filtersOpen && filterCount > 0 ? (
-                <span
-                  className="filter-count"
-                  aria-label={`${filterCount} active ${filterCount === 1 ? "filter" : "filters"}`}
-                >
-                  {filterCount}
-                </span>
-              ) : null}
-            </button>
-            {reporters ? (
-              <span className="sub filter-summary" aria-live="polite">
-                {visible.length} of {reporters.length} shown
-              </span>
-            ) : null}
-          </div>
-          <div
-            id="reporter-filters"
-            className="filter-panel-body"
-            hidden={!filtersOpen}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                event.stopPropagation();
-                closeFilters();
-              }
-            }}
-          >
-            <label>
-              Search reporters
-              <input
-                type="search"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder="Name or address"
-                autoComplete="off"
-              />
-            </label>
-            <label>
-              Sort by
-              <select
-                value={sort}
-                onChange={(event) => {
-                  if (isReporterSort(event.target.value)) setSort(event.target.value);
-                }}
-              >
-                {REPORTER_SORTS.map((option) => (
-                  <option key={option} value={option}>
-                    {REPORTER_SORT_LABELS[option]}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-        </section>
-      ) : null}
 
       {noIndexer ? (
         <div className="notice notice-info mt">

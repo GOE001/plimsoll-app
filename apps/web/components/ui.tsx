@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import {
   DEFAULT_MAX_AGE_SECONDS,
@@ -12,70 +13,10 @@ import {
   Tier,
 } from "@plimsoll/sdk";
 import { PlimsollMark } from "./PlimsollMark";
+import { copyAnnouncement, copyToClipboard } from "@/lib/clipboard";
 
 export { PlimsollMark };
-
-/**
- * Copies text via a hidden offscreen textarea when the async Clipboard API is
- * unavailable or blocked.
- */
-export function fallbackCopyText(
-  value: string,
-  doc: Document | undefined = typeof document === "undefined" ? undefined : document,
-): boolean {
-  if (!doc || !doc.body || typeof doc.createElement !== "function") return false;
-  const textarea = doc.createElement("textarea");
-  textarea.value = value;
-  textarea.setAttribute("readonly", "");
-  textarea.setAttribute("aria-hidden", "true");
-  textarea.style.position = "fixed";
-  textarea.style.top = "-9999px";
-  textarea.style.left = "-9999px";
-  textarea.style.opacity = "0";
-  const previousFocus =
-    typeof HTMLElement !== "undefined" && doc.activeElement instanceof HTMLElement
-      ? doc.activeElement
-      : null;
-  doc.body.appendChild(textarea);
-  try {
-    if (typeof textarea.focus === "function") {
-      textarea.focus({ preventScroll: true });
-    }
-    textarea.select();
-    if (typeof textarea.setSelectionRange === "function") {
-      textarea.setSelectionRange(0, value.length);
-    }
-    return typeof doc.execCommand === "function" ? doc.execCommand("copy") : false;
-  } catch {
-    return false;
-  } finally {
-    textarea.remove();
-    if (previousFocus && doc.body.contains(previousFocus)) {
-      previousFocus.focus({ preventScroll: true });
-    }
-  }
-}
-
-export async function copyToClipboard(
-  value: string,
-  clipboard?: Pick<Clipboard, "writeText">,
-  doc?: Document,
-): Promise<boolean> {
-  const target = clipboard ?? (typeof navigator === "undefined" ? undefined : navigator.clipboard);
-  if (target) {
-    try {
-      await target.writeText(value);
-      return true;
-    } catch {
-      // Fall back to a temporary textarea when the Clipboard API is denied.
-    }
-  }
-  return fallbackCopyText(value, doc);
-}
-
-export function copyAnnouncement(copied: boolean): string {
-  return copied ? "Copied" : "Could not copy";
-}
+export { copyAnnouncement, copyToClipboard, fallbackCopyText } from "@/lib/clipboard";
 
 function CopyIcon({ copied }: { copied: boolean }) {
   if (copied) {
@@ -154,9 +95,7 @@ export function CopyButton({
       <button
         type="button"
         className={
-          variant === "icon"
-            ? "secondary copy-trigger copy-trigger-icon"
-            : "secondary copy-trigger"
+          variant === "icon" ? "secondary copy-trigger copy-trigger-icon" : "secondary copy-trigger"
         }
         onClick={copy}
         disabled={disabled}
@@ -180,16 +119,6 @@ export function CopyButton({
   );
 }
 
-/** The Plimsoll mark: a ring crossed by the load line. */
-export function PlimsollMark({ size = 28 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
-      <circle cx="16" cy="16" r="11" fill="none" stroke="var(--brand)" strokeWidth="3" />
-      <rect x="1" y="14.5" width="30" height="3" rx="1.5" fill="var(--mark)" />
-    </svg>
-  );
-}
-
 const COVERAGE_MATH_URL =
   "https://plimsoll-protocol.gitbook.io/plimsoll-protocol-docs/protocol/coverage-math";
 
@@ -199,6 +128,10 @@ const STATUS_TEXT: Record<CoverageStatus, string> = {
   stale: "Report stale",
   unknown: "No data",
 };
+
+export function statusLabel(status: CoverageStatus): string {
+  return STATUS_TEXT[status];
+}
 
 export function statusExplanation(status: CoverageStatus): string {
   const minimum = bpsToPercent(DEFAULT_MIN_BPS) ?? "100%";
@@ -227,6 +160,18 @@ export function StatusPill({ status }: { status: CoverageStatus }) {
       </div>
     </details>
   );
+}
+
+const STATUS_DOT_CLASS: Record<CoverageStatus, string> = {
+  covered: "status-dot-ok",
+  under: "status-dot-unreachable",
+  stale: "status-dot-lagging",
+  unknown: "status-dot-ok",
+};
+
+export function StatusDot({ status }: { status: CoverageStatus }) {
+  const dotClass = STATUS_DOT_CLASS[status] ?? "status-dot-ok";
+  return <span className={`status-dot ${dotClass}`} aria-hidden="true" />;
 }
 
 export function CoverageLegend() {
@@ -260,24 +205,68 @@ const TIER_CLASS: Record<Tier, string> = {
   3: "pill-tier-3",
 };
 
-const TIER_TOOLTIP: Record<Tier, string> = {
-  [Tier.AuditorSigned]:
-    "Tier 3 — Auditor-signed: reserves independently verified by a registered auditor",
-  [Tier.AuditorSigned]: "Tier 3 — Auditor-signed: reserves independently verified by a registered auditor",
-  [Tier.IssuerSigned]: "Tier 2 — Issuer-signed: reserves attested directly by the asset issuer",
-  [Tier.Transcribed]:
-    "Tier 1 — Transcribed: reserves copied from a public source by a registered transcriber",
-};
+/**
+ * Plain-language meaning of each reserve report tier, strongest first.
+ * Used by the tier legend and as the accessible description of TierPill.
+ */
+export function tierExplanation(tier: Tier): string {
+  switch (tier) {
+    case Tier.AuditorSigned:
+      return "Tier 3 — Auditor-signed: a registered auditor checked the reserve figure against source documents. This is the strongest evidence.";
+    case Tier.IssuerSigned:
+      return "Tier 2 — Issuer-signed: the asset issuer signed the reserve figure. It is the issuer's own claim, not an independent check.";
+    case Tier.Transcribed:
+      return "Tier 1 — Transcribed: a registered transcriber copied the reserve figure from a public source. Treat it as a starting point and check the source document.";
+    default:
+      return "Tier unknown: Plimsoll cannot tell who signed this reserve figure.";
+  }
+}
+
+/** Tiers from strongest to weakest, as the legend lists them. */
+const TIERS_BY_STRENGTH: readonly Tier[] = [
+  Tier.AuditorSigned,
+  Tier.IssuerSigned,
+  Tier.Transcribed,
+];
 
 export function TierPill({ tier }: { tier: Tier }) {
+  const description = tierExplanation(tier);
   return (
     <span
       className={`pill pill-tier ${TIER_CLASS[tier] ?? ""}`}
-      title={TIER_TOOLTIP[tier]}
-      aria-label={TIER_TOOLTIP[tier]}
+      title={description}
+      aria-label={description}
     >
       {tierLabel(tier)}
     </span>
+  );
+}
+
+/**
+ * Explains what each signer tier means in plain language, strongest first.
+ * The legend shows the tier label beside its explanation so readers can match
+ * it to the TierPill on asset cards and report rows.
+ */
+export function TierLegend() {
+  return (
+    <section className="card mt" aria-labelledby="tier-legend-heading">
+      <h2 id="tier-legend-heading" style={{ marginTop: 0 }}>
+        What the tiers mean
+      </h2>
+      <ul className="tier-legend">
+        {TIERS_BY_STRENGTH.map((tier) => (
+          <li key={tier}>
+            <span className={`pill pill-tier ${TIER_CLASS[tier] ?? ""}`}>{tierLabel(tier)}</span>
+            <span>{tierExplanation(tier)}</span>
+          </li>
+        ))}
+      </ul>
+      <p className="sub" style={{ margin: 0 }}>
+        A higher tier is stronger evidence. When a contract checks coverage, it ignores reports
+        below the minimum tier it asks for.{" "}
+        <Link href="/integrate/">See how to set a minimum tier</Link>.
+      </p>
+    </section>
   );
 }
 
@@ -362,3 +351,6 @@ export function nowSecs(): number {
 
 export * from "./DisputeConfirmModal";
 export * from "./HashVerificationStatus";
+export * from "./ReporterVerificationBadge";
+export * from "./CoverageSparkline";
+export * from "./ShareButton";

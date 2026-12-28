@@ -2,10 +2,28 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent,
+} from "react";
 import { ago, bpsToPercent, tierLabel, tierFromName } from "@plimsoll/sdk";
 import type { IndexerReport } from "@plimsoll/sdk";
+import { ChartTooltip } from "@/components/ChartTooltip";
 import { Skeleton, nowSecs } from "@/components/ui";
+import {
+  clampTooltipX,
+  formatBpsExact,
+  formatUtcFull,
+  nearestPointIndex,
+  nextKeyboardIndex,
+} from "@/lib/chart-tooltip";
 import {
   buildCsv,
   downloadCsv,
@@ -193,7 +211,8 @@ function HistoryDetail() {
                       })()}
                     </td>
                     <td className="mono" style={{ fontSize: "0.82rem" }}>
-                      {row.reporter.slice(0, 8)}…{row.reporter.slice(-4)}
+                      {row.reporter.slice(0, 8)}…{row.reporter.slice(-4)}{" "}
+                      <CopyButton value={row.reporter} label="reporter address" variant="icon" />
                     </td>
                     <td>
                       {row.docUri.startsWith("https://") || row.docUri.startsWith("http://") ? (
@@ -251,18 +270,40 @@ function LazyHistoryChart({ rows }: { rows: ChartRow[] }) {
 
   return (
     <div ref={containerRef} style={{ minHeight: 160 }}>
-      {visible ? <HistoryChart rows={rows} /> : null}
+      {visible ? (
+        <HistoryChart rows={rows} />
+      ) : (
+        <ChartPlaceholder height={160} label="Coverage history chart" />
+      )}
     </div>
   );
 }
 
-function HistoryChart({ rows }: { rows: ChartRow[] }) {
-  const withBps = rows.filter((r): r is ChartRow & { bps: number } => r.bps !== null);
-  if (withBps.length === 0) return null;
+interface PlottedRow extends ChartRow {
+  bps: number;
+}
 
-  const maxBps = Math.max(...withBps.map((r) => r.bps), 10_000);
-  const minTs = Math.min(...withBps.map((r) => r.timestamp));
-  const maxTs = Math.max(...withBps.map((r) => r.timestamp));
+interface ActivePoint {
+  index: number;
+  x: number;
+  y: number;
+}
+
+function HistoryChart({ rows }: { rows: ChartRow[] }) {
+  const withBps = rows.filter((r): r is PlottedRow => r.bps !== null);
+  if (withBps.length === 0) return null;
+  return <HistoryChartInner points={withBps} />;
+}
+
+function HistoryChartInner({ points }: { points: PlottedRow[] }) {
+  const tooltipId = useId();
+  const containerRef = useRef<HTMLDivElement>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
+  const [active, setActive] = useState<ActivePoint | null>(null);
+
+  const maxBps = Math.max(...points.map((r) => r.bps), 10_000);
+  const minTs = Math.min(...points.map((r) => r.timestamp));
+  const maxTs = Math.max(...points.map((r) => r.timestamp));
   const tsRange = maxTs - minTs || 1;
 
   const W = 600;
@@ -273,81 +314,153 @@ function HistoryChart({ rows }: { rows: ChartRow[] }) {
 
   const cx = (ts: number) => PAD.left + ((ts - minTs) / tsRange) * plotW;
   const cy = (bps: number) => PAD.top + (1 - Math.min(bps, maxBps) / maxBps) * plotH;
+  const xs = points.map((r) => cx(r.timestamp));
 
-  const points = withBps.map((r) => `${cx(r.timestamp).toFixed(1)},${cy(r.bps).toFixed(1)}`);
-  const polyline = points.join(" ");
+  const pointsAttr = points.map((r) => `${cx(r.timestamp).toFixed(1)},${cy(r.bps).toFixed(1)}`);
+  const polyline = pointsAttr.join(" ");
   const y100 = cy(10_000);
+  const activePoint = active ? points[active.index] : undefined;
+
+  const showPoint = (index: number) => {
+    const point = points[index];
+    const svg = svgRef.current;
+    const box = containerRef.current;
+    if (!point || !svg || !box) return;
+    const svgRect = svg.getBoundingClientRect();
+    const boxRect = box.getBoundingClientRect();
+    const px = cx(point.timestamp);
+    const py = cy(point.bps);
+    const left =
+      svgRect.width > 0 && svgRect.height > 0
+        ? svgRect.left - boxRect.left + (px / W) * svgRect.width
+        : px;
+    const top =
+      svgRect.width > 0 && svgRect.height > 0
+        ? svgRect.top - boxRect.top + (py / H) * svgRect.height
+        : py;
+    setActive({ index, x: clampTooltipX(left, boxRect.width || W), y: top });
+  };
+
+  const onPointerMove = (event: PointerEvent<SVGSVGElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (rect.width === 0) return;
+    const plotLeft = rect.left + (PAD.left / W) * rect.width;
+    const plotRight = rect.left + ((PAD.left + plotW) / W) * rect.width;
+    if (event.clientX < plotLeft || event.clientX > plotRight) {
+      setActive(null);
+      return;
+    }
+    const x = ((event.clientX - rect.left) / rect.width) * W;
+    const index = nearestPointIndex(xs, x);
+    if (index >= 0) showPoint(index);
+  };
+
+  const onKeyDown = (event: KeyboardEvent<SVGSVGElement>) => {
+    const next = nextKeyboardIndex(event.key, active?.index ?? -1, points.length);
+    if (next === null) return;
+    event.preventDefault();
+    if (next < 0) {
+      setActive(null);
+      return;
+    }
+    showPoint(next);
+  };
 
   return (
-    <div className="chart" style={{ maxWidth: W, marginTop: 16 }}>
+    <div className="chart chart-plot" ref={containerRef} style={{ maxWidth: W, marginTop: 16 }}>
       <svg
+        ref={svgRef}
         viewBox={`0 0 ${W} ${H}`}
         style={{ width: "100%", display: "block" }}
         role="img"
-        aria-label="Coverage BPS over time"
+        tabIndex={0}
+        aria-label="Coverage BPS over time. Hover the chart or use the left and right arrow keys to read exact values."
+        aria-describedby={activePoint ? tooltipId : undefined}
+        onPointerMove={onPointerMove}
+        onPointerLeave={() => setActive(null)}
+        onFocus={() => {
+          if (!active) showPoint(0);
+        }}
+        onBlur={() => setActive(null)}
+        onKeyDown={onKeyDown}
       >
-      {/* 100% reference line */}
-      {y100 >= PAD.top && y100 <= PAD.top + plotH ? (
+        {/* 100% reference line */}
+        {y100 >= PAD.top && y100 <= PAD.top + plotH ? (
+          <line
+            x1={PAD.left}
+            y1={y100}
+            x2={W - PAD.right}
+            y2={y100}
+            stroke="var(--chart-ref)"
+            strokeWidth="1"
+            strokeDasharray="4 2"
+            opacity="0.6"
+          />
+        ) : null}
+        {/* Axes */}
         <line
           x1={PAD.left}
-          y1={y100}
-          x2={W - PAD.right}
-          y2={y100}
-          stroke="var(--chart-ref)"
+          y1={PAD.top}
+          x2={PAD.left}
+          y2={PAD.top + plotH}
+          stroke="var(--chart-grid)"
           strokeWidth="1"
-          strokeDasharray="4 2"
-          opacity="0.6"
         />
-      ) : null}
-      {/* Axes */}
-      <line
-        x1={PAD.left}
-        y1={PAD.top}
-        x2={PAD.left}
-        y2={PAD.top + plotH}
-        stroke="var(--chart-grid)"
-        strokeWidth="1"
-      />
-      <line
-        x1={PAD.left}
-        y1={PAD.top + plotH}
-        x2={W - PAD.right}
-        y2={PAD.top + plotH}
-        stroke="var(--chart-grid)"
-        strokeWidth="1"
-      />
-      {/* Y-axis label */}
-      <text
-        x={PAD.left - 6}
-        y={PAD.top + plotH / 2}
-        textAnchor="end"
-        fontSize="10"
-        fill="var(--chart-axis)"
-        dominantBaseline="middle"
-      >
-        BPS
-      </text>
-      {/* Data line */}
-      <polyline
-        points={polyline}
-        fill="none"
-        stroke="var(--chart-line)"
-        strokeWidth="2"
-        strokeLinejoin="round"
-        strokeLinecap="round"
-      />
-      {/* Dots */}
-      {withBps.map((r, i) => (
-        <circle
-          key={i}
-          cx={cx(r.timestamp)}
-          cy={cy(r.bps)}
-          r={3}
-          fill="var(--chart-point)"
-          aria-label={`${new Date(r.timestamp * 1000).toISOString().slice(0, 10)}: ${r.bps} BPS`}
+        <line
+          x1={PAD.left}
+          y1={PAD.top + plotH}
+          x2={W - PAD.right}
+          y2={PAD.top + plotH}
+          stroke="var(--chart-grid)"
+          strokeWidth="1"
         />
-      ))}
+        {/* Y-axis label */}
+        <text
+          x={PAD.left - 6}
+          y={PAD.top + plotH / 2}
+          textAnchor="end"
+          fontSize="10"
+          fill="var(--chart-axis)"
+          dominantBaseline="middle"
+        >
+          BPS
+        </text>
+        {/* Data line */}
+        <polyline
+          points={polyline}
+          fill="none"
+          stroke="var(--chart-line)"
+          strokeWidth="2"
+          strokeLinejoin="round"
+          strokeLinecap="round"
+        />
+        {/* Dots */}
+        {points.map((r, i) => (
+          <circle
+            key={i}
+            cx={cx(r.timestamp)}
+            cy={cy(r.bps)}
+            r={active?.index === i ? 4.5 : 3}
+            fill="var(--chart-point)"
+          />
+        ))}
       </svg>
+      {active && activePoint ? (
+        <ChartTooltip
+          id={tooltipId}
+          x={active.x}
+          y={active.y}
+          placement={active.y < 70 ? "below" : "above"}
+        >
+          <span className="chart-tooltip-title">{formatUtcFull(activePoint.timestamp)}</span>
+          <span className="chart-tooltip-value">{formatBpsExact(activePoint.bps)}</span>
+        </ChartTooltip>
+      ) : null}
+      <span className="sr-only" role="status" aria-live="polite">
+        {active && activePoint
+          ? `${formatUtcFull(activePoint.timestamp)}: ${formatBpsExact(activePoint.bps)}`
+          : ""}
+      </span>
     </div>
   );
 }

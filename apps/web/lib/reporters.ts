@@ -17,19 +17,6 @@ export const ROLE_DESCRIPTIONS: Record<ReporterRole, string> = {
   supply_poster: "Supply posters post the circulating supply of listed assets.",
 };
 
-/** How the directory orders reporters within each role (filter-panel sort). */
-export type ReporterSort = "name-asc" | "name-desc" | "recent";
-
-export const REPORTER_SORTS: readonly ReporterSort[] = ["name-asc", "name-desc", "recent"];
-
-export const REPORTER_SORT_LABELS: Record<ReporterSort, string> = {
-  "name-asc": "Name (A–Z)",
-  "name-desc": "Name (Z–A)",
-  recent: "Recently updated",
-};
-
-export const DEFAULT_REPORTER_SORT: ReporterSort = "name-asc";
-
 export interface ReporterGroup {
   role: ReporterRole;
   heading: string;
@@ -102,63 +89,22 @@ export function isReporterRole(value: string): value is ReporterRole {
   return (REPORTER_ROLES as readonly string[]).includes(value);
 }
 
-export function isReporterSort(value: string): value is ReporterSort {
-  return (REPORTER_SORTS as readonly string[]).includes(value);
-}
-
 /**
- * Reporters whose name or address contains the query, case-insensitively.
- * Surrounding whitespace is ignored, and an empty query keeps everyone.
+ * True for a registered auditor. Auditors are the only reporters that can sign
+ * Auditor-signed reserve reports, so their directory and report rows carry a
+ * verification badge.
  */
-export function filterReporters(
-  list: readonly IndexerReporter[],
-  query: string,
-): IndexerReporter[] {
-  const needle = query.trim().toLowerCase();
-  if (!needle) return [...list];
-  return list.filter(
-    (reporter) =>
-      reporter.name.toLowerCase().includes(needle) ||
-      reporter.address.toLowerCase().includes(needle),
-  );
+export function isAuditedReporter(role: ReporterRole | string | null | undefined): boolean {
+  return role === "auditor";
 }
 
-/** The unix second of a reporter's last update, with unparseable values last. */
-function updatedEpoch(reporter: IndexerReporter): number | null {
-  if (!reporter.updated_at) return null;
-  const ms = Date.parse(reporter.updated_at);
-  return Number.isNaN(ms) ? null : Math.floor(ms / 1000);
-}
-
-function compareNames(a: IndexerReporter, b: IndexerReporter): number {
-  return (
-    a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.address.localeCompare(b.address)
-  );
-}
-
-export function compareReporters(
-  a: IndexerReporter,
-  b: IndexerReporter,
-  sort: ReporterSort,
-): number {
-  if (sort === "name-desc") return compareNames(b, a);
-  if (sort === "recent") {
-    const ae = updatedEpoch(a);
-    const be = updatedEpoch(b);
-    if (ae !== be) {
-      if (ae === null) return 1;
-      if (be === null) return -1;
-      return be - ae;
-    }
-  }
-  return compareNames(a, b);
-}
+/** Alias for {@link isAuditedReporter}. */
+export const isVerifiedReporter = isAuditedReporter;
 
 /**
  * Split the registry into one group per role, in a fixed order so the page
- * does not reshuffle between loads. Reporters are ordered by `sort` within
- * their role. A role this build does not know (a newer indexer) is skipped
- * rather than shown without a heading.
+ * does not reshuffle between loads. A role this build does not know (a newer
+ * indexer) is skipped rather than shown without a heading.
  */
 export function groupReporters(
   list: readonly IndexerReporter[],
@@ -179,14 +125,6 @@ export function groupReporters(
 }
 
 /**
- * How many filters differ from their default. The search box counts when it
- * has text; the sort counts when it is not the default order.
- */
-export function activeFilterCount(query: string, sort: ReporterSort): number {
-  return (query.trim() ? 1 : 0) + (sort === DEFAULT_REPORTER_SORT ? 0 : 1);
-}
-
-/**
  * The registry timestamp as unix seconds, or null when the indexer sent an
  * empty or unparseable value, so the page can show a dash instead of "Invalid
  * Date".
@@ -198,8 +136,7 @@ export function updatedAt(iso: string | undefined): { iso: string; epoch: number
   return { iso, epoch: Math.floor(ms / 1000) };
 }
 
-/** Orderings offered by the reporter directory. The page groups by role, so
- * the sort applies inside a group. */
+/** Orderings offered by the reporter directory. */
 export type ReporterSort = "name" | "recent";
 
 export const REPORTER_SORTS: readonly ReporterSort[] = ["name", "recent"];
