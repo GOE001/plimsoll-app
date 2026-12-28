@@ -4,6 +4,10 @@
 contracts through RPC simulation, builds prepared transactions for writes, and
 wraps the indexer API. It never holds keys.
 
+For React applications, [`@plimsoll/react`](../../packages/react/README.md)
+provides `useCoverageStatus`, `useReports`, and `useReporter` hooks over the
+SDK's indexer and contract clients.
+
 ## Read coverage
 
 ```ts
@@ -81,6 +85,30 @@ try {
 }
 ```
 
+### Retries and backoff
+
+Both clients retry an RPC call that failed for a transient reason: a network
+error, a timeout, a 429 rate limit or a 5xx answer. A contract error or another
+4xx answer is returned immediately. `submit` also retries `TRY_AGAIN_LATER`
+and never retries `ERROR`.
+
+The default is three retries with a 500 ms delay that doubles up to 30 seconds.
+Pass a `RetryPolicy` as the second argument to `PlimsollContracts`, or the
+third to `CoveredVaultClient`:
+
+```ts
+const plimsoll = new PlimsollContracts(TESTNET, {
+  retries: 5,
+  initialDelayMs: 250,
+  maxDelayMs: 8_000,
+  jitter: 0.2,
+  onRetry: ({ attempt, delayMs }) => console.warn(attempt, delayMs),
+});
+```
+
+`retry`, `computeBackoffDelay` and `isRetryableError` are exported for your own
+calls. `signal` cancels a pending call or the wait between attempts.
+
 ### `CoveredVaultClient`
 
 `new CoveredVaultClient(TESTNET, TESTNET.coveredVaultId)`, sharing its RPC plumbing with `PlimsollContracts`.
@@ -132,6 +160,39 @@ const hash = await plimsoll.submit(signedTxXdr);
 
 const revokeXdr = await plimsoll.prepareRevoke(admin, reporter);
 ```
+
+### Contract event listener
+
+`subscribeContractEvents(handlers, options?)` polls Soroban RPC `getEvents` for
+the coverage ledger and reporter registry and dispatches typed events to the
+handler that matches their `type`:
+
+```ts
+import { subscribeContractEvents } from "@plimsoll/sdk";
+
+const sub = subscribeContractEvents({
+  reserve_posted: (event) => console.log(event.sac, event.tier, event.amount),
+  supply_posted: (event) => console.log(event.sac, event.amount),
+  reporter_set: (event) => console.log(event.reporter, event.role, event.name),
+});
+
+// later:
+sub.unsubscribe();
+```
+
+Supported event types are `asset_listed`, `supply_posted`, `reserve_posted`,
+`admin_transferred`, `reporter_set` and `reporter_revoked`. Each event carries
+`id`, `contractId`, `ledger`, `ledgerClosedAt` and `txHash`, plus its decoded
+fields. Amounts are `bigint` in smallest units; hashes are lowercase hex.
+
+The listener starts at the latest ledger unless you pass `startLedger` or a
+saved `cursor`. Save the cursor with `onCursor` and pass it back to resume
+without gaps. Poll errors go to `onError` and polling continues. Pass an
+`AbortSignal` as `signal` or call `unsubscribe()` to stop.
+
+`decodeContractEvent(event)` decodes one raw RPC event (returns `null` for
+unknown events), and `fetchContractEvents({ cursor?, startLedger?, limit? })`
+fetches one page of decoded events.
 
 ### `IndexerClient`
 

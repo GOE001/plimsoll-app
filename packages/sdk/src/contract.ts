@@ -17,6 +17,7 @@ import { Buffer } from "buffer";
 import { RequestDeduplicator } from "./dedupe";
 import { RegistryError, describeError, parseContractErrorCode } from "./errors";
 import { TESTNET } from "./networks";
+import { retry, type RetryOptions, type RetryPolicy } from "./retry";
 import type {
   AssetMeta,
   AssetRecord,
@@ -57,11 +58,17 @@ export interface PrepareOptions {
   timeoutSeconds?: number;
 }
 
-/** Retry behaviour for `submit` when the RPC answers TRY_AGAIN_LATER. */
-export interface SubmitOptions {
+/**
+ * Retry behaviour for `submit`.
+ *
+ * A TRY_AGAIN_LATER answer and a transient transport failure are retried with
+ * the same backoff as every other RPC call. An ERROR answer is final and is
+ * never retried.
+ */
+export interface SubmitOptions extends RetryPolicy {
   /** Retries after the first attempt. Default 3. */
   retries?: number;
-  /** Delay before the first retry; doubles each time. Default 500. */
+  /** Alias for `initialDelayMs`, kept for callers of the original API. */
   retryDelayMs?: number;
 }
 
@@ -232,7 +239,15 @@ export abstract class ContractClient {
   private _server: rpc.Server | undefined;
   private readonly inflightReads = new RequestDeduplicator();
 
-  constructor(protected readonly network: NetworkConfig) {
+  /**
+   * @param network The network the client reads from and prepares for.
+   * @param retryPolicy Retry behaviour for RPC calls. Defaults to three
+   *   retries with exponential backoff; see {@link RetryPolicy}.
+   */
+  constructor(
+    protected readonly network: NetworkConfig,
+    protected readonly retryPolicy: RetryPolicy = {},
+  ) {
     this._server = undefined;
   }
 
@@ -241,6 +256,11 @@ export abstract class ContractClient {
       allowHttp: this.network.rpcUrl.startsWith("http://"),
     });
     return this._server;
+  }
+
+  /** Runs one RPC call under the client's retry policy. */
+  protected rpc<T>(call: () => Promise<T>): Promise<T> {
+    return retry(call, this.retryPolicy);
   }
 
   protected read(contract: Contract, method: string, args: xdr.ScVal[]): Promise<unknown> {
@@ -262,7 +282,7 @@ export abstract class ContractClient {
       .addOperation(contract.call(method, ...args))
       .setTimeout(30)
       .build();
-    const sim = await this.server.simulateTransaction(tx);
+    const sim = await this.rpc(() => this.server.simulateTransaction(tx));
     if (rpc.Api.isSimulationError(sim)) {
       throw new ContractCallError(method, sim.error);
     }
@@ -337,8 +357,10 @@ export abstract class ContractClient {
   }
 
   private async buildSimulationTx(op: xdr.Operation, opts: SimulateOptions) {
-    const account = opts.source
-      ? await this.server.getAccount(opts.source)
+    // Bound to a local so the narrowing survives into the retried closure.
+    const source = opts.source;
+    const account = source
+      ? await this.rpc(() => this.server.getAccount(source))
       : new Account(READ_SOURCE, "0");
     return new TransactionBuilder(account, {
       fee: String(opts.fee ?? BASE_FEE),
@@ -354,20 +376,51 @@ export abstract class ContractClient {
     op: xdr.Operation,
     opts: PrepareOptions = {},
   ): Promise<string> {
-    const account = await this.server.getAccount(source);
-    const tx = new TransactionBuilder(account, {
-      fee: String(opts.fee ?? BASE_FEE),
-      networkPassphrase: this.network.networkPassphrase,
-    })
-      .addOperation(op)
-      .setTimeout(opts.timeoutSeconds ?? 300)
-      .build();
-    try {
-      const prepared = await this.server.prepareTransaction(tx);
-      return prepared.toXDR();
-    } catch (err) {
-      throw new ContractCallError("prepare", err instanceof Error ? err.message : String(err));
+    const [prepared] = await this.prepareBatch(source, [op], opts);
+    return prepared!;
+  }
+
+  /**
+   * Prepares one transaction per operation, in order, from a single account
+   * read. Soroban allows only one contract operation per transaction, so a
+   * chain of writes cannot share one transaction; instead each operation gets
+   * its own prepared (unsigned) transaction and the sequence numbers are
+   * assigned in order, so the returned XDRs can be signed and submitted in
+   * array order without re-reading the account between them.
+   *
+   * @throws {Error} when `ops` is empty.
+   * @throws {ContractCallError} when preparing an operation fails; the detail
+   *   names the operation's 1-based position in the batch.
+   */
+  async prepareBatch(
+    source: string,
+    ops: readonly xdr.Operation[],
+    opts: PrepareOptions = {},
+  ): Promise<string[]> {
+    if (ops.length === 0) throw new Error("Cannot prepare a batch with no operations");
+    const account = await this.rpc(() => this.server.getAccount(source));
+    const prepared: string[] = [];
+    for (const [index, op] of ops.entries()) {
+      // Reusing the same Account object makes TransactionBuilder assign the
+      // next sequence number to each transaction in the batch.
+      const tx = new TransactionBuilder(account, {
+        fee: String(opts.fee ?? BASE_FEE),
+        networkPassphrase: this.network.networkPassphrase,
+      })
+        .addOperation(op)
+        .setTimeout(opts.timeoutSeconds ?? 300)
+        .build();
+      try {
+        prepared.push((await this.rpc(() => this.server.prepareTransaction(tx))).toXDR());
+      } catch (err) {
+        const detail = err instanceof Error ? err.message : String(err);
+        throw new ContractCallError(
+          "prepare",
+          ops.length > 1 ? `operation ${index + 1} of ${ops.length}: ${detail}` : detail,
+        );
+      }
     }
+    return prepared;
   }
 
   /**
@@ -430,8 +483,11 @@ export class PlimsollContracts extends ContractClient {
   readonly ledger: Contract;
   readonly registry: Contract;
 
-  constructor(readonly config: NetworkConfig) {
-    super(config);
+  constructor(
+    readonly config: NetworkConfig,
+    retryPolicy: RetryPolicy = {},
+  ) {
+    super(config, retryPolicy);
     this.ledger = new Contract(config.coverageLedgerId);
     this.registry = new Contract(config.reporterRegistryId);
   }
@@ -567,12 +623,40 @@ export class PlimsollContracts extends ContractClient {
     return Number((reporterAmount * 100n) / cov.reserves);
   }
 
+  /** Tracked stake of a reporter, in stroops (0 when none recorded). */
+  async stakeOf(reporter: string): Promise<bigint> {
+    const v = await this.read(this.registry, "stake_of", [addr(reporter)]);
+    return typeof v === "bigint" ? v : BigInt(String(v ?? 0));
+  }
+
   async registryAdmin(): Promise<string> {
     return String(await this.read(this.registry, "admin", []));
   }
 
   async ledgerAdmin(): Promise<string> {
     return String(await this.read(this.ledger, "admin", []));
+  }
+
+  /**
+   * Returns the reporter's share of total reserve coverage for the given asset
+   * as a fraction in [0, 1], or null when there are no reserves on record.
+   *
+   * The share is computed from the latest reserve report amounts across every
+   * tier returned by `get_reports`. A reporter that has not posted any report
+   * on the asset returns 0.
+   */
+  async getReporterContributionPct(reporter: string, sac: string): Promise<number | null> {
+    const reports = await this.getReports(sac);
+    if (reports.length === 0) return null;
+    let total = 0n;
+    let mine = 0n;
+    for (const r of reports) {
+      total += r.amount;
+      if (r.reporter === reporter) mine += r.amount;
+    }
+    if (total === 0n) return null;
+    // Use integer arithmetic; keep four decimal places of precision.
+    return Number((mine * 10_000n) / total) / 10_000;
   }
 
   /**
@@ -623,6 +707,21 @@ export class PlimsollContracts extends ContractClient {
   }
 
   // -- writes: return prepared, unsigned transaction XDR --
+  //
+  // Each write also has an `*Operation` builder returning the raw operation,
+  // so writes can be composed with `transaction(source)` (see
+  // PlimsollTransactionBuilder) or `prepareBatch` instead of prepared one by
+  // one. The `prepare*` methods are unchanged single-operation shortcuts.
+
+  /** Starts a composable chain of writes from `source`. See {@link PlimsollTransactionBuilder}. */
+  transaction(source: string): PlimsollTransactionBuilder {
+    return new PlimsollTransactionBuilder(this, source);
+  }
+
+  /** The `dispute_report` operation for the report identified by SAC and timestamp. */
+  disputeReportOperation(watcher: string, sac: string, asOf: number | bigint): xdr.Operation {
+    return this.ledger.call("dispute_report", addr(watcher), addr(sac), u64(asOf));
+  }
 
   /** Dispute the report identified by SAC and its Unix timestamp in seconds. */
   async prepareDisputeReport(
@@ -631,16 +730,22 @@ export class PlimsollContracts extends ContractClient {
     asOf: number | bigint,
     opts?: PrepareOptions,
   ): Promise<string> {
-    return this.prepare(
-      watcher,
-      this.ledger.call("dispute_report", addr(watcher), addr(sac), u64(asOf)),
-      opts,
-    );
+    return this.prepare(watcher, this.disputeReportOperation(watcher, sac, asOf), opts);
+  }
+
+  /** The `list_asset` operation for a classic asset's SAC address. */
+  listAssetOperation(sac: string): xdr.Operation {
+    return this.ledger.call("list_asset", addr(sac));
   }
 
   /** List a classic asset by SAC address. Anyone may call it. */
   async prepareListAsset(source: string, sac: string, opts?: PrepareOptions): Promise<string> {
-    return this.prepare(source, this.ledger.call("list_asset", addr(sac)), opts);
+    return this.prepare(source, this.listAssetOperation(sac), opts);
+  }
+
+  /** The operation deploying the SAC for a classic asset. */
+  deploySacOperation(code: string, issuer: string): xdr.Operation {
+    return Operation.createStellarAssetContract({ asset: new Asset(code, issuer) });
   }
 
   /** Deploy the SAC for a classic asset (needed once per asset per network). */
@@ -650,11 +755,7 @@ export class PlimsollContracts extends ContractClient {
     issuer: string,
     opts?: PrepareOptions,
   ): Promise<string> {
-    return this.prepare(
-      source,
-      Operation.createStellarAssetContract({ asset: new Asset(code, issuer) }),
-      opts,
-    );
+    return this.prepare(source, this.deploySacOperation(code, issuer), opts);
   }
 
   /**
@@ -680,6 +781,33 @@ export class PlimsollContracts extends ContractClient {
     return this.prepare(a.reporter, this.postReserveOperation(a), opts);
   }
 
+  /**
+   * Prepare one signed transaction per entry. All entries must share the same
+   * reporter address. Returns the prepared (unsigned) XDR for each in order.
+   * Soroban allows exactly one InvokeHostFunctionOp per transaction, so each
+   * report becomes its own transaction ready for sequential signing and
+   * submission.
+   *
+   * @throws {Error} When `entries` is empty or reporters differ across entries.
+   */
+  async prepareBatchPostReserve(
+    entries: ReservePostArgs[],
+    opts?: PrepareOptions,
+  ): Promise<string[]> {
+    if (entries.length === 0) throw new Error("entries must not be empty");
+    const reporter = entries[0]!.reporter;
+    if (entries.some((e) => e.reporter !== reporter)) {
+      throw new Error("all entries must share the same reporter address");
+    }
+    return Promise.all(entries.map((e) => this.preparePostReserve(e, opts)));
+  }
+
+  /** The `set_reporter` operation. Validates the name like {@link prepareSetReporter}. */
+  setReporterOperation(reporter: string, role: Role, name: string): xdr.Operation {
+    assertReporterName(name);
+    return this.registry.call("set_reporter", addr(reporter), u32(role), str(name));
+  }
+
   async prepareSetReporter(
     admin: string,
     reporter: string,
@@ -687,30 +815,79 @@ export class PlimsollContracts extends ContractClient {
     name: string,
     opts?: PrepareOptions,
   ): Promise<string> {
-    assertReporterName(name);
+    return this.prepare(admin, this.setReporterOperation(reporter, role, name), opts);
+  }
+
+  /** The `revoke` operation for a reporter. */
+  revokeOperation(reporter: string): xdr.Operation {
+    return this.registry.call("revoke", addr(reporter));
+  }
+
+  async prepareRevoke(admin: string, reporter: string, opts?: PrepareOptions): Promise<string> {
+    return this.prepare(admin, this.revokeOperation(reporter), opts);
+  }
+
+  /**
+   * Deposit into a reporter's tracked stake (`top_up_stake`). Registry-admin
+   * only; this records stake, it does not transfer tokens.
+   */
+  async prepareTopUpStake(
+    admin: string,
+    reporter: string,
+    amountStroops: bigint,
+    opts?: PrepareOptions,
+  ): Promise<string> {
+    if (amountStroops <= 0n) throw new RangeError("stake amount must be positive");
     return this.prepare(
       admin,
-      this.registry.call("set_reporter", addr(reporter), u32(role), str(name)),
+      this.registry.call("top_up_stake", addr(reporter), i128(amountStroops)),
       opts,
     );
   }
 
-  async prepareRevoke(admin: string, reporter: string, opts?: PrepareOptions): Promise<string> {
-    return this.prepare(admin, this.registry.call("revoke", addr(reporter)), opts);
+  /** Withdraw from tracked stake (`reduce_stake`). Registry-admin only. */
+  async prepareReduceStake(
+    admin: string,
+    reporter: string,
+    amountStroops: bigint,
+    opts?: PrepareOptions,
+  ): Promise<string> {
+    if (amountStroops <= 0n) throw new RangeError("stake amount must be positive");
+    return this.prepare(
+      admin,
+      this.registry.call("reduce_stake", addr(reporter), i128(amountStroops)),
+      opts,
+    );
+  }
+
+  /** Prepare a dispute_report transaction on the coverage ledger by tier. */
+  async prepareDisputeReportByTier(
+    disputer: string,
+    sac: string,
+    tier: Tier,
+    opts?: PrepareOptions,
+  ): Promise<string> {
+    return this.prepare(
+      disputer,
+      this.ledger.call("dispute_report", addr(disputer), addr(sac), u32(tier)),
+      opts,
+    );
   }
 
   /** Submit a signed transaction and wait for it to land. Returns the hash. */
   async submit(signedXdr: string, opts: SubmitOptions = {}): Promise<string> {
     const tx = TransactionBuilder.fromXDR(signedXdr, this.network.networkPassphrase);
-    const retries = Math.max(0, opts.retries ?? 3);
-    let delay = opts.retryDelayMs ?? 500;
-    let sent = await this.server.sendTransaction(tx);
+    const retryOptions: RetryOptions<rpc.Api.SendTransactionResponse> = {
+      ...this.retryPolicy,
+      ...opts,
+      shouldRetryResult: (response) => response.status === "TRY_AGAIN_LATER",
+    };
+    const initialDelayMs =
+      opts.initialDelayMs ?? opts.retryDelayMs ?? this.retryPolicy.initialDelayMs;
+    if (initialDelayMs !== undefined) retryOptions.initialDelayMs = initialDelayMs;
+
     // TRY_AGAIN_LATER is the RPC asking for a retry: back off, then surface it.
-    for (let i = 0; i < retries && sent.status === "TRY_AGAIN_LATER"; i++) {
-      await new Promise((resolve) => setTimeout(resolve, delay));
-      delay *= 2;
-      sent = await this.server.sendTransaction(tx);
-    }
+    const sent = await retry(() => this.server.sendTransaction(tx), retryOptions);
     if (sent.status === "ERROR" || sent.status === "TRY_AGAIN_LATER") {
       throw new ContractCallError(
         "submit",
@@ -725,5 +902,99 @@ export class PlimsollContracts extends ContractClient {
       throw new ContractCallError("submit", `transaction ${sent.hash} ${final.status}`, resultXdr);
     }
     return sent.hash;
+  }
+}
+
+/**
+ * A composable chain of Plimsoll writes from one source account.
+ *
+ * Chain operations in the order they should land, then `build()` to prepare
+ * them. Soroban allows only one contract operation per transaction, so
+ * `build()` returns one prepared (unsigned) transaction XDR per operation,
+ * with sequence numbers assigned in chain order from a single account read:
+ * sign each XDR and submit them in array order.
+ *
+ * @example
+ * ```ts
+ * const xdrs = await plimsoll
+ *   .transaction(reporter)
+ *   .listAsset(sac)
+ *   .postReserve({ reporter, sac, amount, asOf, docHash, docUri })
+ *   .build();
+ * for (const xdr of xdrs) await plimsoll.submit(await wallet.sign(xdr));
+ * ```
+ */
+export class PlimsollTransactionBuilder {
+  private readonly ops: xdr.Operation[] = [];
+
+  constructor(
+    private readonly contracts: PlimsollContracts,
+    /** The account every transaction in the chain is sourced from. */
+    readonly source: string,
+  ) {}
+
+  /** Number of operations chained so far. */
+  get operationCount(): number {
+    return this.ops.length;
+  }
+
+  /** The chained operations, in order. A copy; mutating it does not affect the builder. */
+  get operations(): readonly xdr.Operation[] {
+    return [...this.ops];
+  }
+
+  /** Chains a raw operation, e.g. from an `*Operation` builder or another contract. */
+  addOperation(op: xdr.Operation): this {
+    this.ops.push(op);
+    return this;
+  }
+
+  /** Chains several raw operations, in array order. */
+  addOperations(ops: readonly xdr.Operation[]): this {
+    this.ops.push(...ops);
+    return this;
+  }
+
+  /** Chains `list_asset` for a classic asset's SAC address. */
+  listAsset(sac: string): this {
+    return this.addOperation(this.contracts.listAssetOperation(sac));
+  }
+
+  /** Chains deploying the SAC for a classic asset. */
+  deploySac(code: string, issuer: string): this {
+    return this.addOperation(this.contracts.deploySacOperation(code, issuer));
+  }
+
+  /** Chains `post_reserve`. The reporter must be this builder's source. */
+  postReserve(a: ReservePostArgs): this {
+    return this.addOperation(this.contracts.postReserveOperation(a));
+  }
+
+  /** Chains `dispute_report` from this builder's source as the watcher. */
+  disputeReport(sac: string, asOf: number | bigint): this {
+    return this.addOperation(this.contracts.disputeReportOperation(this.source, sac, asOf));
+  }
+
+  /** Chains `set_reporter`. This builder's source must be the registry admin. */
+  setReporter(reporter: string, role: Role, name: string): this {
+    return this.addOperation(this.contracts.setReporterOperation(reporter, role, name));
+  }
+
+  /** Chains `revoke` for a reporter. This builder's source must be the registry admin. */
+  revoke(reporter: string): this {
+    return this.addOperation(this.contracts.revokeOperation(reporter));
+  }
+
+  /**
+   * Prepares the chain: one unsigned transaction XDR per operation, in chain
+   * order with consecutive sequence numbers. Submit them in array order.
+   *
+   * @throws {Error} when no operations were chained.
+   */
+  async build(opts?: PrepareOptions): Promise<string[]> {
+    if (this.ops.length === 0) {
+      throw new Error("Cannot build a transaction chain with no operations");
+    }
+    return this.contracts.prepareBatch(this.source, this.ops, opts);
   }
 }
